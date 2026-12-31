@@ -42,6 +42,24 @@ public class Frame {
     mouse_event(2,0,0,0,UIntPtr.Zero);
     mouse_event(4,0,0,0,UIntPtr.Zero);
   }
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr info);
+  public static IntPtr Editor(IntPtr window) {
+    IntPtr control = FindWindowEx(window,IntPtr.Zero,"Edit",null);
+    if (control == IntPtr.Zero) throw new Exception("Expected a legacy Windows Notepad edit control");
+    return control;
+  }
+  public static int Length(IntPtr edit) {
+    return SendMessage(edit,14,IntPtr.Zero,IntPtr.Zero).ToInt32();
+  }
+  public static void Tap(int target,byte key,int hold) {
+    if ((key!=65 && key!=80) || Active()!=target) throw new Exception("Wrong editor or unexpected test key");
+    keybd_event(key,0,0,UIntPtr.Zero);
+    System.Threading.Thread.Sleep(hold);
+    keybd_event(key,0,2,UIntPtr.Zero);
+    if (Active()!=target) throw new Exception("Lost focus during synthetic tap");
+  }
   public static int Active() {
     int id; GetWindowThreadProcessId(GetForegroundWindow(),out id); return id;
   }
@@ -150,6 +168,7 @@ function Start-Feedback {
   throw "KeyDog startup incomplete: dialog accepted=$clicked, pet window=$dogHandle, process count=$($processes.Count)"
 }
 $probe=$null
+$note=$null
 try {
   # This is the same preflight and launch path a Windows user runs.
   & .\start-win.cmd
@@ -157,6 +176,11 @@ try {
   $pet=Start-Feedback
   "KeyDog process $dogPid, real screen rectangle $([Frame]::Area($pet))"
   Start-Sleep -Milliseconds 700
+  $note=Start-Process -FilePath "$env:SystemRoot\System32\notepad.exe" -WindowStyle Maximized -PassThru
+  $null=$note.WaitForInputIdle(6000)
+  Start-Sleep -Milliseconds 650
+  $note.Refresh()
+  if ($note.HasExited -or $note.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Notepad failed to launch' }
   $probe=Start-Process -FilePath $exe -ArgumentList ('"'+$dir+'"') -PassThru
   $null=$probe.Handle
   $ready=Wait-Probe 'ready'
@@ -177,8 +201,36 @@ try {
   $done=Wait-Probe 'done'
   if (-not $probe.WaitForExit(4000) -or $probe.ExitCode -ne 0) { throw 'Target failed to complete' }
   $states | ConvertTo-Json -Depth 3 | Set-Content -Path "$report/checkpoints.json" -Encoding utf8
+  # Refocus the empty editor, move inside it and type immediately after a drag.
+  $editorWindow=$note.MainWindowHandle
+  [Frame]::PressOption($editorWindow,300,205)
+  Start-Sleep -Milliseconds 480
+  if ([Frame]::Active() -ne $note.Id) { throw 'Notepad did not receive focus' }
+  [Frame]::Capture($pet,$dogPid,"$report/note-mouse.png")
+  $editor=[Frame]::Editor($editorWindow)
+  if ([Frame]::Length($editor) -ne 0) { throw 'Expected an empty editor' }
+  [Frame]::Tap($note.Id,65,50)
+  Start-Sleep -Milliseconds 88
+  [Frame]::Capture($pet,$dogPid,"$report/note-first.png")
+  if ([Frame]::Length($editor) -ne 1) { throw 'Notepad missed the first key after mouse activity' }
+  Start-Sleep -Milliseconds 420
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  for ($i=0; $i -lt 16; $i++) {
+    $vk=if (($i % 2) -eq 0) {80} else {65}
+    [Frame]::Tap($note.Id,$vk,48)
+    if ($i -eq 7) { [Frame]::Capture($pet,$dogPid,"$report/note-fast.png") }
+    Start-Sleep -Milliseconds 32
+  }
+  $clock.Stop()
+  Start-Sleep -Milliseconds 50
+  if ([Frame]::Active() -ne $note.Id -or [Frame]::Length($editor) -ne 17) { throw 'Notepad did not receive all test characters' }
+  [Frame]::Capture($pet,$dogPid,"$report/note-last.png")
+  Write-Host "Notepad PID $($note.Id) received the first key plus 16 rapid keys in $($clock.ElapsedMilliseconds) ms. Foreground unchanged."
+  Start-Sleep -Milliseconds 2300
+  [Frame]::Capture($pet,$dogPid,"$report/note-rest.png")
   & (Join-Path $checks 'analyze.ps1') $report
 } finally {
+  if ($null -ne $note -and -not $note.HasExited) { $note.Kill() }
   if ($null -ne $probe -and -not $probe.HasExited) { $probe.Kill() }
   Get-KeyDogProcesses | Stop-Process -Force -ErrorAction SilentlyContinue
 }
