@@ -1,0 +1,19 @@
+# Never publish local work, dependency trees or packaged products.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/RUN.md
+!/start-mac.sh
+!/start-win.cmd
+!/Info.plist
+!/build.sh
+!/Resources/
+!/Sources/
+!/Tools/
+!/Windows/
+node_modules/
+*.app/
+.DS_Store
+.env*
+*.log
