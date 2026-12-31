@@ -30,6 +30,18 @@ public class Frame {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [StructLayout(LayoutKind.Sequential)] struct Box { public int left,top,right,bottom; }
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x,uint y,uint data,UIntPtr extra);
+  public static void PressOption(IntPtr dialog,int x,int y) {
+    Point pt=new Point(x,y);
+    if(!Area(dialog).Contains(pt) || !SetCursorPos(x,y)) throw new Exception("Unreachable option");
+    System.Threading.Thread.Sleep(80);
+    if(GetAncestor(WindowFromPoint(pt),2)!=dialog) throw new Exception("Dialog is obscured");
+    mouse_event(2,0,0,0,UIntPtr.Zero);
+    mouse_event(4,0,0,0,UIntPtr.Zero);
+  }
   public static int Active() {
     int id; GetWindowThreadProcessId(GetForegroundWindow(),out id); return id;
   }
@@ -109,7 +121,7 @@ function Start-Feedback {
               if (-not $detailsLogged) {
                 Write-Host "$($elem.Current.ControlType.ProgrammaticName) '$name' $($elem.Current.AutomationId)"
               }
-              if ($elem.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $name -notmatch 'Close|Cancel') {
+              if ($elem.Current.AutomationId -eq 'CommandButton_100') {
                 $opts+=$elem
               }
             }
@@ -117,7 +129,8 @@ function Start-Feedback {
             foreach ($btn in $opts) {
               $label=$btn.Current.Name -replace '[^一-龥]', ''
               if ($label -match '开启键鼠互动') {
-                $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $r=$btn.Current.BoundingRectangle
+                [Frame]::PressOption($handle,[int]($r.Left+$r.Width/2),[int]($r.Top+$r.Height/2))
                 $clicked=$true
                 Write-Host 'Enabled feedback via the visible KeyDog opt-in dialog.'
                 break
