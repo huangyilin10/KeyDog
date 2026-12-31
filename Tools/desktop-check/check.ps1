@@ -3,14 +3,17 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
   throw 'Only run in a fresh hosted Windows session.'
 }
-Set-Location (Resolve-Path "$PSScriptRoot/../..")
+Set-Location -LiteralPath $env:GITHUB_WORKSPACE
+$checks = Join-Path $env:GITHUB_WORKSPACE 'Tools\desktop-check'
+$source = (Get-Item -LiteralPath (Join-Path $checks 'DesktopProbe.cs')).FullName
+Write-Host "Independent application source: $source"
 $dir = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory -Path $dir
 $null = New-Item -ItemType Directory -Path 'evidence' -Force
 $report = (Resolve-Path evidence).Path
 $exe = Join-Path $dir 'DesktopProbe.exe'
 $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$exe" "$PSScriptRoot/DesktopProbe.cs"
+& $csc /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$exe" $source
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the independent test target.' }
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
@@ -90,7 +93,7 @@ function Start-Feedback {
     $processes=@(Get-KeyDogProcesses)
     if ($processes.Count -gt 0) {
       foreach ($handle in [Frame]::Visible([int[]]$processes.Id)) {
-        $rect=[Frame]::Area($handle)
+        try { $rect=[Frame]::Area($handle) } catch { continue }
         try {
           $ui=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
           if ($rect.Width -ge 150 -and $rect.Width -le 360 -and [math]::Abs($rect.Height/$rect.Width-0.895) -lt 0.03) {
@@ -115,6 +118,10 @@ function Start-Feedback {
     if ($clicked -and $dogHandle -ne [IntPtr]::Zero) { return $dogHandle }
     Start-Sleep -Milliseconds 200
   }
+  foreach ($w in [Frame]::Visible([int[]]$processes.Id)) {
+    $ui=[System.Windows.Automation.AutomationElement]::FromHandle($w)
+    Write-Host "KeyDog window: $($ui.Current.Name) $([Frame]::Area($w))"
+  }
   throw "KeyDog startup incomplete: dialog accepted=$clicked, pet window=$dogHandle, process count=$($processes.Count)"
 }
 $probe=$null
@@ -126,6 +133,7 @@ try {
   "KeyDog process $dogPid, real screen rectangle $([Frame]::Area($pet))"
   Start-Sleep -Milliseconds 700
   $probe=Start-Process -FilePath $exe -ArgumentList ('"'+$dir+'"') -PassThru
+  $null=$probe.Handle
   $ready=Wait-Probe 'ready'
   if ($ready.pid -ne $probe.Id -or $probe.Id -eq $dogPid) { throw 'Target must be a different process.' }
   Set-Content -Path "$dir/go" -Value 'go'
@@ -144,7 +152,7 @@ try {
   $done=Wait-Probe 'done'
   if (-not $probe.WaitForExit(4000) -or $probe.ExitCode -ne 0) { throw 'Target failed to complete' }
   $states | ConvertTo-Json -Depth 3 | Set-Content -Path "$report/checkpoints.json" -Encoding utf8
-  & "$PSScriptRoot/analyze.ps1" $report
+  & (Join-Path $checks 'analyze.ps1') $report
 } finally {
   if ($null -ne $probe -and -not $probe.HasExited) { $probe.Kill() }
   Get-KeyDogProcesses | Stop-Process -Force -ErrorAction SilentlyContinue
