@@ -88,6 +88,7 @@ function Wait-Probe([string]$phase) {
 function Start-Feedback {
   $deadline=[DateTime]::UtcNow.AddSeconds(24)
   $clicked=$false
+  $detailsLogged=$false
   $dogHandle=[IntPtr]::Zero
   while ([DateTime]::UtcNow -lt $deadline) {
     $processes=@(Get-KeyDogProcesses)
@@ -100,11 +101,22 @@ function Start-Feedback {
             $dogHandle=$handle
             $script:dogPid=$ui.Current.ProcessId
           }
-          if (-not $clicked -and $ui.Current.Name -eq 'KeyDog') {
-            $buttons=$ui.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-              ([System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
-            foreach ($btn in $buttons) {
-              if ($btn.Current.Name.Replace('&','') -eq '开启键鼠互动') {
+          if (-not $clicked -and $ui.Current.Name -eq 'KeyDog' -and $rect.Width -gt 360) {
+            $parts=$ui.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+            $opts=@()
+            foreach ($elem in $parts) {
+              $name=$elem.Current.Name
+              if (-not $detailsLogged) {
+                Write-Host "$($elem.Current.ControlType.ProgrammaticName) '$name' $($elem.Current.AutomationId)"
+              }
+              if ($elem.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $name -notmatch 'Close|Cancel') {
+                $opts+=$elem
+              }
+            }
+            if ($parts.Count -gt 1) { $detailsLogged=$true }
+            foreach ($btn in $opts) {
+              $label=$btn.Current.Name -replace '[^一-龥]', ''
+              if ($label -match '开启键鼠互动') {
                 $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
                 $clicked=$true
                 Write-Host 'Enabled feedback via the visible KeyDog opt-in dialog.'
